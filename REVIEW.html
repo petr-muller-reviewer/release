@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Review: openshift/release#79922</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; line-height: 1.6; max-width: 860px; margin: 2rem auto; padding: 0 1rem; color: #24292f; background: #fff; }
+  h1 { font-size: 1.4rem; border-bottom: 1px solid #d0d7de; padding-bottom: 0.4rem; }
+  h2 { font-size: 1.15rem; margin-top: 2rem; border-bottom: 1px solid #d0d7de; padding-bottom: 0.3rem; }
+  h3 { font-size: 1rem; margin-top: 1.2rem; }
+  code { font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace; font-size: 0.88em; background: #f6f8fa; padding: 0.15em 0.35em; border-radius: 3px; }
+  pre { background: #f6f8fa; padding: 0.8rem 1rem; border-radius: 6px; overflow-x: auto; font-size: 0.85em; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  .header-meta { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; padding: 0.8rem 1rem; margin-bottom: 1.5rem; font-size: 0.9rem; }
+  .header-meta strong { display: inline-block; min-width: 100px; }
+  .verdict { border-left: 4px solid #2da44e; padding: 0.6rem 1rem; background: #f6f8fa; margin: 1rem 0; }
+  .severity-blocking { color: #cf222e; font-weight: 600; }
+  .severity-should-fix { color: #bf8700; font-weight: 600; }
+  .severity-nit { color: #57606a; font-weight: 600; }
+  .severity-question { color: #0969da; font-weight: 600; }
+  .finding { border: 1px solid #d0d7de; border-radius: 6px; padding: 0.8rem 1rem; margin: 0.8rem 0; }
+  .finding-title { margin: 0 0 0.3rem 0; font-size: 0.95rem; }
+  .finding-where { font-size: 0.85rem; color: #57606a; margin-bottom: 0.4rem; }
+  ul { padding-left: 1.3rem; }
+  li { margin-bottom: 0.3rem; }
+  a { color: #0969da; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+
+<h1>Review: openshift/release#79922</h1>
+
+<div class="header-meta">
+  <strong>PR:</strong> <a href="https://github.com/openshift/release/pull/79922">openshift/release#79922</a><br>
+  <strong>Title:</strong> Improve the payload agent<br>
+  <strong>Author:</strong> stbenjam<br>
+  <strong>Head SHA:</strong> <code>3fadd125194c2f233da6288961f60de59db781a5</code><br>
+  <strong>Base:</strong> main<br>
+  <strong>Reviewed:</strong> 2026-06-03T14:41:56Z
+</div>
+
+<h2>Verdict</h2>
+<div class="verdict">
+  <strong>Approve.</strong>
+  <p>Clean simplification that removes responsibilities now handled by Chai bot, adds a deterministic snapshot step before analysis, and enforces structured output validation with retries. One should-fix around a silent failure path; otherwise solid.</p>
+</div>
+
+<h2>What this PR does</h2>
+<ul>
+  <li>Removes all Jira integration (credentials, env vars, code) and the auto-revert stage &mdash; these moved to the Chai bot.</li>
+  <li>Adds a deterministic snapshot creation step (Python script) that pre-collects payload data before invoking Claude, reducing token spend and improving reproducibility.</li>
+  <li>Adds a validation loop that checks Claude's structured output files (YAML + JSON) against schema validators, retrying up to 3 times before failing.</li>
+  <li>Switches the service account credential from <code>hypershift-team-claude-prow</code> to <code>sa-claude-openshift-ci</code>.</li>
+  <li>Cosmetic: renames "Agent:" to "Model:" in Slack messages.</li>
+</ul>
+
+<h2>Findings</h2>
+
+<h3>Should fix</h3>
+
+<div class="finding">
+  <p class="finding-title"><span class="severity-should-fix">[should-fix]</span> SNAPSHOT_DATA_DIR silently becomes <code>.</code> when summary.json is missing</p>
+  <p class="finding-where"><code>openshift-claude-payload-agent-commands.sh:204</code></p>
+  <p>If <code>find</code> returns nothing (snapshot script produced unexpected output, or summary.json is nested differently), <code>dirname ""</code> yields <code>.</code>. Claude then gets <code>--snapshot-dir .</code> and produces a garbage analysis with no error signal. Should guard against empty result and <code>exit 1</code>.</p>
+  <pre><code>SNAPSHOT_DATA_DIR=$(dirname "$(find "${SNAPSHOT_DIR}" -name summary.json -print -quit)")</code></pre>
+</div>
+
+<h3>Nits</h3>
+
+<div class="finding">
+  <p class="finding-title"><span class="severity-nit">[nit]</span> Hardcoded validator paths fail with confusing error</p>
+  <p class="finding-where"><code>openshift-claude-payload-agent-commands.sh:249-250</code></p>
+  <p>If the ai-helpers image is out of sync and these paths don't exist, <code>python3</code> fails with file-not-found, which the loop treats as validation failure. After 3 retries the error message says "structured outputs still invalid" rather than "validator script missing". A <code>[[ -f ]]</code> pre-check before the loop would make this obvious.</p>
+  <pre><code>VALIDATE_YAML="/opt/ai-helpers/plugins/ci/skills/payload-results-yaml/scripts/validate.py"
+VALIDATE_JSON="/opt/ai-helpers/plugins/ci/skills/payload-autodl-json/scripts/validate.py"</code></pre>
+</div>
+
+<div class="finding">
+  <p class="finding-title"><span class="severity-nit">[nit]</span> No retry escalation for API poll failures</p>
+  <p class="finding-where"><code>openshift-claude-payload-agent-commands.sh:79-85</code></p>
+  <p>The <code>curl -sf ... || true</code> pattern silently retries on any failure with no counter. If the release API is permanently down, this polls for 10 hours printing warnings. Acceptable for a polling loop, but a consecutive-failure counter that exits after N attempts would be more defensive.</p>
+  <pre><code>RELEASE_JSON=$(curl -sf "${API_URL}" || true)
+if [[ -z "${RELEASE_JSON}" ]]; then
+    echo "  Warning: Failed to fetch release API. Retrying next poll..."</code></pre>
+</div>
+
+<h2>Things I checked and was fine with</h2>
+<ul>
+  <li>Jira credential and env var removal is complete and consistent across both files (commands.sh and ref.yaml).</li>
+  <li><code>PHASE_ANALYSIS_DURATION</code> is computed at line 292, <em>after</em> the validation retry loop &mdash; correctly includes all retry time.</li>
+  <li>JUnit <code>TOTAL_DURATION</code> and <code>PHASE_COUNT</code> arithmetic is correct in both timeout and no-timeout paths.</li>
+  <li>Snapshot tarball is archived to <code>ARTIFACT_DIR</code> for debugging.</li>
+  <li><code>PHASE_NUDGE_DURATION</code> is always initialized (line 246) so the <code>TOTAL_DURATION</code> addition is safe even when no nudge occurs.</li>
+  <li>Credential switch has matching <code>GOOGLE_APPLICATION_CREDENTIALS</code> path update (<code>claude-prow</code> &rarr; <code>token</code>).</li>
+  <li>Dependency PR (openshift-eng/ai-helpers#511) is merged.</li>
+  <li>"Agent:" &rarr; "Model:" change is consistent in both Slack message locations.</li>
+</ul>
+
+<h2>Open questions for the author</h2>
+<ul>
+  <li>Is there any monitoring or alerting for the snapshot step failing? If <code>payload_snapshot.py</code> errors out the script exits, but is that surfaced anywhere beyond the Prow job failure?</li>
+  <li>The validation retry invokes Claude with <code>--max-turns 10</code> and 600s timeout &mdash; has this been sufficient in rehearsals to regenerate the outputs?</li>
+</ul>
+
+</body>
+</html>
