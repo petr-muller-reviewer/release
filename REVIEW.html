@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Review: openshift/release#80547</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; line-height: 1.6; color: #24292e; max-width: 900px; margin: 40px auto; padding: 0 20px; }
+  h1 { font-size: 1.4em; border-bottom: 2px solid #e1e4e8; padding-bottom: 10px; }
+  h2 { font-size: 1.15em; margin-top: 2em; border-bottom: 1px solid #e1e4e8; padding-bottom: 6px; }
+  h3 { font-size: 1em; margin-top: 1.5em; }
+  code, pre { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; font-size: 0.875em; }
+  pre { background: #f6f8fa; border: 1px solid #e1e4e8; border-radius: 4px; padding: 12px 16px; overflow-x: auto; }
+  .meta { background: #f6f8fa; border: 1px solid #e1e4e8; border-radius: 6px; padding: 12px 16px; margin-bottom: 1.5em; font-size: 0.9em; }
+  .meta table { border-collapse: collapse; }
+  .meta td { padding: 2px 12px 2px 0; vertical-align: top; }
+  .meta td:first-child { font-weight: 600; color: #586069; white-space: nowrap; }
+  .verdict { border-left: 4px solid #28a745; background: #f0fff4; border-radius: 0 4px 4px 0; padding: 12px 16px; margin: 1em 0; }
+  .verdict.approve { border-color: #28a745; background: #f0fff4; }
+  .finding { border-left: 4px solid #e1e4e8; padding: 10px 16px; margin: 1em 0; border-radius: 0 4px 4px 0; }
+  .finding.blocking { border-color: #cb2431; background: #fff5f5; }
+  .finding.should-fix { border-color: #d93f0b; background: #fff8f6; }
+  .finding.nit { border-color: #6f42c1; background: #faf5ff; }
+  .finding.question { border-color: #0366d6; background: #f1f8ff; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 0.75em; font-weight: 600; text-transform: uppercase; margin-right: 6px; }
+  .badge.blocking { background: #cb2431; color: white; }
+  .badge.should-fix { background: #d93f0b; color: white; }
+  .badge.nit { background: #6f42c1; color: white; }
+  .badge.question { background: #0366d6; color: white; }
+  .location { font-size: 0.85em; color: #586069; margin: 4px 0; }
+  ul { padding-left: 1.5em; }
+  li { margin: 4px 0; }
+  a { color: #0366d6; }
+  .checked { color: #24292e; }
+</style>
+</head>
+<body>
+
+<h1>Code Review: <a href="https://github.com/openshift/release/pull/80547">openshift/release#80547</a></h1>
+
+<div class="meta">
+  <table>
+    <tr><td>PR</td><td><a href="https://github.com/openshift/release/pull/80547">openshift/release#80547</a></td></tr>
+    <tr><td>Title</td><td>TRT-2611: Add OTEL telemetry collection to claude payload agent step</td></tr>
+    <tr><td>Author</td><td>not-stbenjam</td></tr>
+    <tr><td>Base</td><td><code>main</code></td></tr>
+    <tr><td>Head SHA</td><td><code>608b26b9777c11f4691aabdd5f90e2e6b2aed807</code></td></tr>
+    <tr><td>Reviewed at</td><td>2026-06-16T10:28:33Z</td></tr>
+  </table>
+</div>
+
+<h2>Verdict</h2>
+<div class="verdict approve">
+  <strong>Approve</strong> — solid feature addition with no blocking issues. Findings are mostly nits and one open question about multi-session log handling in <code>extract_metrics.py</code> (which lives in the dependent ai-helpers PR). The deferred <code>VALIDATION_FAILED</code> exit is a genuine improvement. The file-existence guard on <code>EXTRACT_METRICS</code> should be fixed but is not blocking.
+</div>
+
+<h2>What This PR Does</h2>
+<ul>
+  <li>Starts a local OTLP collector before Claude runs, captures structured telemetry to <code>claude-otel.jsonl</code> as a Prow artifact.</li>
+  <li>Extracts session metrics (cost, tokens, tool usage) from OTEL data via <code>extract_metrics.py</code>; saves as BigQuery autodl JSON (<code>claude-session-metrics-autodl.json</code>).</li>
+  <li>Generates zero-cost stub session metrics and payload autodl JSON for accepted payloads (previously only rejected payloads got this data).</li>
+  <li>Defers <code>VALIDATION_FAILED</code> exit to the end of the script so JUnit and Slack notifications still complete on validation failure.</li>
+  <li>Auto-selects latest rejected nightly via Sippy/release controller APIs when <code>PAYLOAD_TAG</code> is unset (prior: hard error requiring Gangway override).</li>
+</ul>
+
+<h2>Findings</h2>
+
+<div class="finding nit">
+  <p><span class="badge nit">nit</span> <strong>EXTRACT_METRICS file-existence check is always true</strong></p>
+  <p class="location"><code>openshift-claude-payload-agent-commands.sh:540</code></p>
+  <p><code>[[ -n "${EXTRACT_METRICS}" ]]</code> checks if the variable is non-empty. It's a hardcoded string assigned four lines earlier and is always non-empty. The intent is clearly to guard against the script not existing on disk — the check should be <code>[[ -f "${EXTRACT_METRICS}" ]]</code>. As written, if the prow-agent plugin install fails silently, Python gets called against a missing path and the failure lands in the JUnit "failed" testcase rather than cleanly skipping.</p>
+<pre>EXTRACT_METRICS="/opt/ai-helpers/plugins/prow-agent/scripts/extract_metrics.py"
+...
+if [[ -n "${EXTRACT_METRICS}" ]] && [[ -f "${OTEL_LOG}" ]]; then
+    # should be: [[ -f "${EXTRACT_METRICS}" ]] && [[ -f "${OTEL_LOG}" ]]</pre>
+</div>
+
+<div class="finding nit">
+  <p><span class="badge nit">nit</span> <strong>OTEL collector PID not cleaned up in EXIT trap</strong></p>
+  <p class="location"><code>openshift-claude-payload-agent-commands.sh:327-344, 373-376</code></p>
+  <p><code>copy_reports</code> is registered as the EXIT/TERM/INT trap at line 344, before the OTEL collector is started at line 373. If the script exits at line 577 (<code>exit 1</code> for missing HTML report), <code>COLLECTOR_PID</code> is never reaped by the trap. In a container context this is harmless (the pod dies), but it's inconsistent with the careful signal handling elsewhere.</p>
+<pre>trap copy_reports EXIT TERM INT
+...
+python3 "${OTEL_COLLECTOR}" --port-file "${OTEL_PORT_FILE}" --log-file "${OTEL_LOG}" &
+COLLECTOR_PID=$!</pre>
+</div>
+
+<div class="finding question">
+  <p><span class="badge question">question</span> <strong>Combined CLAUDE_OUTPUT_LOG fed to extract_metrics.py across multiple invocations</strong></p>
+  <p class="location"><code>openshift-claude-payload-agent-commands.sh:412, 435, 482, 540-546</code></p>
+  <p><code>CLAUDE_OUTPUT_LOG</code> accumulates stream-json output from the main Claude run, the nudge (on timeout), and up to two validation retries — all appended to the same file. <code>extract_metrics.py</code> then receives this combined file via <code>--stream-log</code>. If the extractor aggregates all events across sessions, cost and token counts will be inflated by retry invocations. If it reads only the first session, nudge and retry metrics are silently dropped. What's the intended behavior in <code>extract_metrics.py</code>?</p>
+<pre>timeout 3600 claude ... --verbose 2>&amp;1 | tee "${CLAUDE_OUTPUT_LOG}"
+...
+timeout 600 claude ... --verbose 2>&amp;1 | tee -a "${ARTIFACT_DIR}/claude-output.log"  # nudge
+...
+timeout 600 claude ... --verbose 2>&amp;1 | tee -a "${ARTIFACT_DIR}/claude-output.log"  # retry
+...
+METRICS_ARGS+=("--stream-log" "${CLAUDE_OUTPUT_LOG}")</pre>
+</div>
+
+<div class="finding nit">
+  <p><span class="badge nit">nit</span> <strong>OTEL_PORT_FILE temp file never removed</strong></p>
+  <p class="location"><code>openshift-claude-payload-agent-commands.sh:371</code></p>
+  <p><code>OTEL_PORT_FILE=$(mktemp)</code> creates a temp file that is read once (for the port number) and then never deleted. Minor in a short-lived container.</p>
+<pre>OTEL_PORT_FILE=$(mktemp)
+# ... used at line 391: OTEL_PORT=$(cat "${OTEL_PORT_FILE}")
+# never: rm -f "${OTEL_PORT_FILE}"</pre>
+</div>
+
+<div class="finding nit">
+  <p><span class="badge nit">nit</span> <strong>Stale PR description references removed test fork</strong></p>
+  <p class="location">PR body</p>
+  <p>The description says "Uses a temporary <code>CLAUDE_CONFIG_DIR</code> with <code>not-stbenjam/ai-helpers</code> marketplace for testing" but that was already cleaned up in commit <code>7b246eb</code> (the prior commit in this branch). The description wasn't updated.</p>
+</div>
+
+<div class="finding nit">
+  <p><span class="badge nit">nit</span> <strong>kill without quotes on COLLECTOR_PID</strong></p>
+  <p class="location"><code>openshift-claude-payload-agent-commands.sh:534</code></p>
+  <p>Unquoted <code>${COLLECTOR_PID}</code> in the stop line; should match the quoted style used in the wait loop above.</p>
+<pre># line 379 (quoted — correct):
+if ! kill -0 "${COLLECTOR_PID}" 2>/dev/null; then
+# line 534 (unquoted — inconsistent):
+kill ${COLLECTOR_PID} 2>/dev/null; wait ${COLLECTOR_PID} 2>/dev/null || true</pre>
+</div>
+
+<h2>Things I Checked and Was Fine With</h2>
+<ul class="checked">
+  <li><code>generate_accepted_autodl</code> uses <code>${TOTAL}</code> and <code>${FAILED}</code> — both are set earlier in each while-loop iteration before either call site; safe under <code>set -o nounset</code>.</li>
+  <li>OTEL collector is <em>not</em> started for accepted-payload early-exit paths (they exit before line 373); no dangling PID in those cases.</li>
+  <li><code>--verbose 2>&amp;1 | tee</code> mixing stderr into the stream-json log is handled correctly by <code>jq 2>/dev/null</code> in the Slack summary extraction — non-JSON verbose lines are silently skipped.</li>
+  <li>Slack summary appends to <code>CLAUDE_OUTPUT_LOG</code> <em>after</em> <code>extract_metrics.py</code> runs; it does not contaminate the metrics input.</li>
+  <li><code>VALIDATION_FAILED</code> deferred exit correctly allows JUnit and Slack to complete before the step fails.</li>
+  <li>OTEL environment variables exported to Claude are all local (<code>http://127.0.0.1</code>); no telemetry leaks to external endpoints.</li>
+  <li><code>set +x</code> pattern for credential loading is unchanged and correct.</li>
+  <li>OTEL collector wait loop bounds at 300 × 0.1s = 30s — reasonable startup timeout.</li>
+  <li><code>PHASE_GRACE_PERIOD</code> logic for trusting terminal phase is not affected by this PR.</li>
+</ul>
+
+<h2>Open Questions for the Author</h2>
+<ul>
+  <li>What does <code>extract_metrics.py</code> do when <code>--stream-log</code> contains concatenated output from multiple Claude sessions (main + nudge + retries)? Does it aggregate all token/cost events, or take only the first session? (See finding above.)</li>
+  <li>Is there a concern about the OTEL collector adding latency to Claude's tool calls during the 1-hour session? <code>OTEL_METRIC_EXPORT_INTERVAL=10000</code> (10s) seems fine, but worth confirming the collector's HTTP server doesn't become a bottleneck under heavy tool-call load.</li>
+</ul>
+
+</body>
+</html>
