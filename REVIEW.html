@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Review: openshift/release#80680</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.6; color: #1a1a1a; margin: 0; padding: 2rem; background: #f9f9f9; }
+  .container { max-width: 860px; margin: 0 auto; background: #fff; padding: 2rem 2.5rem; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+  h1 { font-size: 1.4rem; margin-bottom: 0.25rem; }
+  h2 { font-size: 1.1rem; border-bottom: 1px solid #e0e0e0; padding-bottom: 0.3rem; margin-top: 2rem; }
+  h3 { font-size: 1rem; margin-bottom: 0.25rem; }
+  .meta { font-size: 0.85rem; color: #555; margin-bottom: 1.5rem; }
+  .meta a { color: #0366d6; }
+  .verdict { border-left: 4px solid #f0a500; padding: 0.75rem 1rem; background: #fffbf0; border-radius: 0 4px 4px 0; margin: 1rem 0; }
+  .verdict.needs-discussion { border-color: #f0a500; background: #fffbf0; }
+  .verdict-label { font-weight: bold; text-transform: uppercase; font-size: 0.85rem; letter-spacing: 0.05em; color: #8a6000; }
+  code { font-family: "SFMono-Regular", Consolas, monospace; font-size: 0.875em; background: #f3f3f3; padding: 0.1em 0.3em; border-radius: 3px; }
+  pre { font-family: "SFMono-Regular", Consolas, monospace; font-size: 0.825em; background: #f6f8fa; border: 1px solid #e1e4e8; border-radius: 4px; padding: 0.75rem 1rem; overflow-x: auto; line-height: 1.5; }
+  .finding { margin: 1.25rem 0; padding: 1rem; border-radius: 4px; border: 1px solid #e1e4e8; }
+  .finding.should-fix { border-left: 4px solid #d73a49; }
+  .finding.nit { border-left: 4px solid #6f42c1; }
+  .badge { display: inline-block; font-size: 0.72rem; font-weight: bold; text-transform: uppercase; letter-spacing: 0.05em; padding: 0.15em 0.5em; border-radius: 3px; margin-right: 0.5rem; vertical-align: middle; }
+  .badge.should-fix { background: #ffeef0; color: #d73a49; }
+  .badge.nit { background: #f3eeff; color: #6f42c1; }
+  .finding-title { font-weight: 600; display: inline; }
+  .where { font-size: 0.85rem; color: #555; margin: 0.3rem 0; }
+  ul { padding-left: 1.5rem; }
+  li { margin-bottom: 0.3rem; }
+</style>
+</head>
+<body>
+<div class="container">
+
+<h1>Review: <a href="https://github.com/openshift/release/pull/80680">openshift/release#80680</a></h1>
+<div class="meta">
+  <strong>Title:</strong> Migrate payload agent to agentic-ci local backend<br>
+  <strong>Head SHA:</strong> <code>2812cb2c30fc6902ad749a87ff434d45b1074594</code><br>
+  <strong>Base:</strong> main<br>
+  <strong>Reviewed at:</strong> 2026-06-23T16:53:43Z
+</div>
+
+<h2>Verdict</h2>
+<div class="verdict needs-discussion">
+  <div class="verdict-label">Needs Discussion</div>
+  <p style="margin:0.5rem 0 0">Two open questions need answers before this is safe to merge: whether <code>agentic-ci --no-streaming</code> produces the stream-json format the existing <code>jq</code> Slack parse requires, and whether the agentic-ci dependency (PR #128) that replaces the <code>CLAUDE_CODE_ENTRYPOINT=sdk-cli</code> workaround is actually deployed in the container image. Both failures are silent — Claude exits 0 either way — so a broken <code>--continue</code> or an empty Slack summary won't show up as a job failure.</p>
+</div>
+
+<h2>What this PR does</h2>
+<ul>
+  <li>Replaces ~35 lines of manual OTEL collector lifecycle (start, port-wait, env-var export, shutdown) with per-invocation management inside <code>agentic-ci run --backend local</code>.</li>
+  <li>Introduces an <code>agentic_ci()</code> bash wrapper that builds the <code>agentic-ci run</code> command, handles optional <code>--timeout</code> and <code>--no-streaming</code> flags, and aggregates per-run OTEL JSONL files after each invocation.</li>
+  <li>Routes all four Claude invocations (main analysis, timeout nudge, validation retry, Slack summary) through the wrapper.</li>
+  <li>Removes <code>CLAUDE_CODE_ENTRYPOINT=sdk-cli</code> export and <code>CLAUDE_OUTPUT_LOG</code> tee piping, both now claimed to be handled by agentic-ci internally.</li>
+  <li>Drops <code>--stream-log</code> from <code>extract_metrics.py</code> invocation (the flag would never have fired anyway since <code>CLAUDE_OUTPUT_LOG</code> is no longer set).</li>
+</ul>
+
+<h2>Findings</h2>
+
+<div class="finding should-fix">
+  <span class="badge should-fix">Should Fix</span><span class="finding-title">Slack jq parse likely always returns empty</span>
+  <div class="where"><code>openshift-claude-payload-agent-commands.sh:579</code></div>
+  <p>The old call explicitly used <code>--output-format stream-json</code> to guarantee <code>{"type":"result","result":"..."}</code> JSON lines. The downstream <code>jq -r 'select(.type == "result") | .result // empty'</code> expression requires exactly that format. The new <code>agentic_ci --no-streaming</code> call omits any <code>--output-format</code> flag, and nothing in the <code>agentic_ci()</code> wrapper adds one. If <code>agentic-ci --no-streaming</code> emits plain text rather than stream-json, <code>jq</code> returns nothing, <code>SUMMARY</code> is always <code>""</code>, and every Slack notification silently reads "No summary available." No error is raised; the job still exits 0.</p>
+  <pre>agentic_ci --no-streaming \
+    "Write a very brief summary..." \
+    --continue \
+    --max-turns 5 \
+    > "${SLACK_LOG}" 2>&1 || true
+SUMMARY=$(jq -r 'select(.type == "result") | .result // empty' "${SLACK_LOG}" 2>/dev/null | head -1) || SUMMARY=""</pre>
+</div>
+
+<div class="finding should-fix">
+  <span class="badge should-fix">Should Fix</span><span class="finding-title">--continue may silently start fresh sessions if agentic-ci#128 not deployed</span>
+  <div class="where"><code>openshift-claude-payload-agent-commands.sh:428, 471, 577</code></div>
+  <p>The removed <code>export CLAUDE_CODE_ENTRYPOINT=sdk-cli</code> was a workaround for <a href="https://github.com/anthropics/claude-code/issues/42376">claude-code#42376</a>: sessions started with <code>-p</code> get tagged <code>sessionKind: cli</code>, causing <code>--continue</code> to silently find no matching session and start a fresh empty one. The PR claims agentic-ci sets this internally, but only if <code>opendatahub-io/agentic-ci#128</code> is present in <code>claude-ai-helpers:latest</code>. The test plan checks that <em>some</em> version of <code>agentic-ci</code> is present, but not <em>which</em> version. If the dependency isn't there, all three <code>--continue</code> calls (nudge, validation retry, Slack summary) run against blank sessions and produce no useful output — and Claude still exits 0.</p>
+  <pre>-# Workaround: --continue + -p is broken (anthropics/claude-code#42376).
+-# Sessions created by -p get sessionKind tagged and are filtered from --continue lookup.
+-# Setting CLAUDE_CODE_ENTRYPOINT=-sdk-cli prevents the sessionKind tag from being set.
+-export CLAUDE_CODE_ENTRYPOINT=sdk-cli</pre>
+</div>
+
+<div class="finding nit">
+  <span class="badge nit">Nit</span><span class="finding-title">OTEL data may be lost when timeout kills agentic-ci</span>
+  <div class="where"><code>openshift-claude-payload-agent-commands.sh:399-402</code></div>
+  <p>When <code>timeout 3600</code> sends SIGTERM to <code>agentic-ci</code>, the per-invocation OTEL collector subprocess may not flush <code>claude-otel.jsonl</code> before dying. The collection loop runs after the process is gone and may append nothing. The main analysis run is the most expensive invocation and also the most likely to hit the 3600s timeout — so the one session whose cost/token metrics matter most is the one most likely to be missing from <code>claude-otel.jsonl</code>.</p>
+</div>
+
+<div class="finding nit">
+  <span class="badge nit">Nit</span><span class="finding-title">OTEL glob hardcodes agentic-ci internal temp-dir naming</span>
+  <div class="where"><code>openshift-claude-payload-agent-commands.sh:399</code></div>
+  <p>The collection loop couples this script to the undocumented convention that agentic-ci writes per-run OTEL files to <code>/tmp/agentic-ci-run.*/claude-otel.jsonl</code>. If agentic-ci changes its temp-dir naming, telemetry silently disappears with no diagnostic.</p>
+  <pre>for f in /tmp/agentic-ci-run.*/claude-otel.jsonl; do
+    [ -f "$f" ] && cat "$f" >> "${OTEL_LOG}"
+done</pre>
+</div>
+
+<h2>Things I checked and was fine with</h2>
+<ul>
+  <li><code>local rc=$?</code> exit-code capture: bash evaluates <code>$?</code> before <code>local</code> runs; <code>return $rc</code> uses the variable value, not <code>$?</code>. Correct.</li>
+  <li><code>rm -rf /tmp/agentic-ci-run.*</code> with no matches: <code>-f</code> suppresses errors for non-existent paths. Safe under <code>set -euo pipefail</code>.</li>
+  <li><code>cat</code> failure in OTEL loop under <code>set -euo pipefail</code>: all call sites use <code>||</code>, which suppresses <code>set -e</code> throughout the function body. <code>return $rc</code> is always reached.</li>
+  <li><code>"${agentic_args[@]+"${agentic_args[@]}"}"</code> empty-array guard: correct pattern for <code>set -u</code>.</li>
+  <li><code>--continue</code> and <code>--max-turns</code> placement: correctly land after <code>--</code> via <code>"$@"</code>.</li>
+  <li><code>--stream-log</code> removal from <code>extract_metrics.py</code>: the old guard was <code>[[ -f "${CLAUDE_OUTPUT_LOG:-}" ]]</code>; since <code>CLAUDE_OUTPUT_LOG</code> is no longer exported, the flag would never have been passed. No regression.</li>
+</ul>
+
+<h2>Open questions for the author</h2>
+<ul>
+  <li>What does <code>agentic-ci --no-streaming</code> write to stdout — stream-json lines, or plain text? The Slack summary parse assumes the former. If plain text, the <code>jq</code> expression silently produces nothing every time.</li>
+  <li>The test plan item #1 checks that <code>agentic-ci</code> is in the image, but not the version. Is PR opendatahub-io/agentic-ci#128 (which adds <code>CLAUDE_CODE_ENTRYPOINT</code> support) actually in the deployed image? Without it, <code>--continue</code> restarts a fresh session silently.</li>
+</ul>
+
+</div>
+</body>
+</html>
