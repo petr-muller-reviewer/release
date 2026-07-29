@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Review: openshift/release#81478</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; line-height: 1.6; color: #1a1a1a; max-width: 900px; margin: 2rem auto; padding: 0 1.5rem; background: #fafafa; }
+  code, pre { font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace; font-size: 0.9em; }
+  pre { background: #282c34; color: #e6e6e6; padding: 0.8rem 1rem; border-radius: 6px; overflow-x: auto; }
+  .file-loc { background: #eee; padding: 0.1em 0.4em; border-radius: 4px; }
+  header { border-bottom: 2px solid #ddd; padding-bottom: 1rem; margin-bottom: 1.5rem; }
+  header dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.2rem 1rem; margin: 0.5rem 0; }
+  header dt { font-weight: 600; color: #555; }
+  h1 { font-size: 1.6rem; margin-bottom: 0.2rem; }
+  h2 { font-size: 1.2rem; margin-top: 2.2rem; border-bottom: 1px solid #ddd; padding-bottom: 0.3rem; }
+  .verdict { font-size: 1.1rem; font-weight: 600; padding: 0.8rem 1rem; border-radius: 6px; margin: 1rem 0; }
+  .verdict.approve { background: #e6f4ea; color: #1e7e34; }
+  .verdict.request-changes { background: #fdecea; color: #b71c1c; }
+  .verdict.needs-discussion { background: #fff8e1; color: #8a6d00; }
+  .finding { border: 1px solid #ddd; border-radius: 6px; padding: 0.9rem 1.1rem; margin-bottom: 1rem; background: #fff; }
+  .finding h3 { margin: 0 0 0.4rem 0; font-size: 1.02rem; }
+  .badge { display: inline-block; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; padding: 0.15em 0.5em; border-radius: 4px; margin-right: 0.5em; vertical-align: middle; }
+  .badge.should-fix { background: #fff3cd; color: #856404; }
+  .badge.nit { background: #e2e3e5; color: #383d41; }
+  .badge.question { background: #d1ecf1; color: #0c5460; }
+  .badge.blocking { background: #f8d7da; color: #721c24; }
+  ul.plain li { margin-bottom: 0.4rem; }
+  a { color: #0969da; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Review: openshift/release#81478</h1>
+  <p><a href="https://github.com/openshift/release/pull/81478">step-registry: warn when individual TEST_SKIPS patterns match no tests</a></p>
+  <dl>
+    <dt>Head SHA</dt><dd><code>b6e707255d78119415fae39fc3c4d4e580080df7</code></dd>
+    <dt>Base branch</dt><dd><code>main</code></dd>
+    <dt>Reviewed at</dt><dd><code>2026-07-29T16:12:33Z</code></dd>
+  </dl>
+</header>
+
+<div class="verdict approve">Verdict: Approve</div>
+<p>Low-risk, purely additive diagnostic feature — it only adds warning output, never changes existing pass/fail behavior. The one substantive concern (whitespace normalization inconsistency across the 9 touched scripts) can produce false-positive warnings in some configs but won't break jobs; worth a follow-up or quick fix, not a blocker.</p>
+
+<h2>What this PR does</h2>
+<ul class="plain">
+  <li>Splits <code>TEST_SKIPS</code> on the escaped <code>\|</code> (its top-level OR separator) across 9 <code>*-commands.sh</code> scripts plus the <code>hypershift-conformance</code> chain.</li>
+  <li>For each individual alternative, checks it matches at least one test from the dry-run test list; emits a warning if it matches zero (signals a stale/renamed/typo'd skip).</li>
+  <li>Leaves the existing hard-failure path intact when the <em>whole</em> TEST_SKIPS filter matches nothing.</li>
+  <li>Renames the "Skipping tests:" log line to "Tests to be skipped:" (cosmetic — that list is actually the pre-filter selection, not what gets skipped).</li>
+</ul>
+
+<h2>Findings</h2>
+
+<div class="finding">
+  <h3><span class="badge should-fix">should-fix</span>Whitespace around <code>\|</code> not normalized in 7 of 9 touched files</h3>
+  <p><span class="file-loc">ci-operator/step-registry/openshift/e2e/test/openshift-e2e-test-commands.sh:337-352</span> (and 6 other files with the same pattern)</p>
+  <pre>echo "${TEST_SKIPS}" | sed 's/\\|/\n/g' | while IFS= read -r pattern; do
+    [[ -z "${pattern}" ]] &amp;&amp; continue
+    echo "${TESTS}" | grep "${pattern}" > /dev/null 2>&amp;1 ||
+        echo "Warning: TEST_SKIPS pattern matched 0 tests (test renamed/removed or regex invalid): ${pattern}"
+done</pre>
+  <p><code>hypershift-conformance-chain.yaml</code> and <code>rosa-aws-sts-conformance-test-commands.sh</code> already strip whitespace around <code>\|</code> before use (pre-existing code — likely added because YAML folded-scalar <code>&gt;-</code> formatting injects stray spaces at line-fold points). The other 7 scripts don't have this normalization. If a config sets <code>TEST_SKIPS</code> via a folded block with a line break at each <code>\|</code>, the split alternatives after the fold gain a leading space (<code>" pattern2"</code>), which becomes literal regex content passed to <code>grep</code> — producing a false-positive "matched 0 tests" warning. Worth confirming no in-repo config feeds these 7 scripts that way, or applying the same trim uniformly.</p>
+</div>
+
+<div class="finding">
+  <h3><span class="badge nit">nit</span>Duplicated block across 9 files</h3>
+  <p><span class="file-loc">all touched *-commands.sh files</span></p>
+  <p>Same ~7-line block copy-pasted with only quoting/escaping differences (e.g. double-escaped <code>\\\\|</code> / <code>\\n</code> in <code>openshift-image-based-upgrade-e2e-commands.sh</code>, due to heredoc interpolation). Matches existing repo convention (step-registry scripts are self-contained, no shared bash lib), so not blocking — but any future fix has to land in 9 places.</p>
+</div>
+
+<div class="finding">
+  <h3><span class="badge question">question</span><code>TEST_SKIPS_SPECIFIC</code> not covered by the new warning</h3>
+  <p><span class="file-loc">ci-operator/step-registry/hypershift/conformance/hypershift-conformance-chain.yaml:230-238</span></p>
+  <p>When <code>TEST_INCLUDES</code> is set, filtering also uses a derived <code>TEST_SKIPS_SPECIFIC</code> variable, but the new warning loop only checks <code>TEST_SKIPS</code>. Likely fine — <code>TEST_SKIPS_SPECIFIC</code> is just <code>TEST_SKIPS</code> with the trailing <code>\[Suite:...\]</code> clause stripped, same alternatives minus one — but worth author confirmation it's intentional.</p>
+</div>
+
+<h2>Things I checked and was fine with</h2>
+<ul class="plain">
+  <li>Splitting logic correctly handles the last alternative — no trailing-newline drop, since <code>echo</code> always appends the final newline the while-loop needs to read the last pattern.</li>
+  <li>Each loop iteration's <code>grep ... || echo "Warning..."</code> always exits 0, so it doesn't break surrounding <code>&amp;&amp;</code>-chains or trip <code>set -e</code>/<code>pipefail</code>.</li>
+  <li>No secrets/tracing exposure introduced by this change.</li>
+  <li>Purely additive/observational — only adds warning output; the existing hard-failure path when the whole filter matches nothing is untouched.</li>
+  <li>PR description includes real rehearsal-job output showing the warning firing correctly and catching an actual stale skip pattern on <code>rosa-aws-sts-conformance-test</code> and <code>hypershift-conformance</code> jobs.</li>
+  <li><code>rehearsals-ack</code> label already present on the PR.</li>
+</ul>
+
+<h2>Open questions for the author</h2>
+<ul class="plain">
+  <li>Have you checked whether any config feeding the 7 non-normalized scripts sets <code>TEST_SKIPS</code> via a YAML folded scalar (<code>&gt;-</code>) with line breaks at <code>\|</code>? That would trigger false-positive warnings from leading/trailing whitespace in the split patterns.</li>
+  <li>Is skipping the <code>TEST_SKIPS_SPECIFIC</code> check in the hypershift chain intentional, or should it get the same per-pattern warning treatment?</li>
+</ul>
+
+</body>
+</html>
