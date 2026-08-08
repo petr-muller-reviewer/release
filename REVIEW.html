@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review — openshift/release#83118</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1c1c1e; --muted: #5f6672; --rule: #e2e5ea;
+    --code-bg: #f5f6f8; --accent: #0b5fff;
+    --blocking: #b3261e; --should: #b35c00; --nit: #4a5568; --question: #5a3ea8; --ok: #1a7f37;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 2.5rem 1.5rem 6rem;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    font-size: 16px; line-height: 1.6; color: var(--fg); background: var(--bg);
+  }
+  .wrap { max-width: 52rem; margin: 0 auto; }
+  h1 { font-size: 1.55rem; margin: 0 0 .35rem; line-height: 1.25; }
+  h2 { font-size: 1.15rem; margin: 2.4rem 0 .8rem; padding-bottom: .3rem; border-bottom: 1px solid var(--rule); }
+  h3 { font-size: 1rem; margin: 1.6rem 0 .4rem; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .875em; }
+  code { background: var(--code-bg); padding: .12em .35em; border-radius: 3px; }
+  pre { background: var(--code-bg); padding: .75rem .9rem; border-radius: 5px; overflow-x: auto; line-height: 1.45; }
+  pre code { background: none; padding: 0; }
+  a { color: var(--accent); }
+  .meta { border: 1px solid var(--rule); border-radius: 6px; padding: 1rem 1.2rem; margin: 1.2rem 0 0; background: #fbfcfd; }
+  .meta dl { display: grid; grid-template-columns: 8.5rem 1fr; gap: .25rem 1rem; margin: 0; }
+  .meta dt { color: var(--muted); font-size: .85rem; }
+  .meta dd { margin: 0; font-size: .9rem; word-break: break-all; }
+  .verdict { border-left: 4px solid var(--ok); background: #f2faf4; padding: .9rem 1.1rem; border-radius: 0 5px 5px 0; margin-top: .8rem; }
+  .verdict strong { color: var(--ok); }
+  .finding { margin-bottom: 1.9rem; }
+  .where { color: var(--muted); font-size: .85rem; margin: .1rem 0 .5rem; }
+  .tag { display: inline-block; font-size: .7rem; font-weight: 700; letter-spacing: .06em;
+         text-transform: uppercase; padding: .12em .5em; border-radius: 3px; color: #fff; vertical-align: .12em; margin-right: .45rem; }
+  .t-blocking { background: var(--blocking); }
+  .t-should { background: var(--should); }
+  .t-nit { background: var(--nit); }
+  .t-question { background: var(--question); }
+  .t-ok { background: var(--ok); }
+  .hl { background: #fff3bf; padding: 0 .1em; }
+  ul { padding-left: 1.25rem; }
+  li { margin: .3rem 0; }
+  .muted { color: var(--muted); }
+  .resolved { opacity: .9; }
+  .refresh-note { border: 1px dashed var(--rule); border-radius: 6px; padding: .8rem 1rem; margin: 1.2rem 0; font-size: .92rem; color: var(--muted); background: #fbfcfd; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Expand Tide Grafana dashboard with operational metrics</h1>
+<p class="muted"><a href="https://github.com/openshift/release/pull/83118">openshift/release#83118</a></p>
+
+<div class="meta">
+  <dl>
+    <dt>PR</dt><dd><a href="https://github.com/openshift/release/pull/83118">openshift/release#83118</a></dd>
+    <dt>Head SHA</dt><dd><code>beae161108e20a56c609f46f7103f98ad20e81f9</code></dd>
+    <dt>Base branch</dt><dd><code>main</code></dd>
+    <dt>Reviewed at</dt><dd>2026-08-08T12:06:27Z</dd>
+    <dt>Status</dt><dd>Merged 2026-08-07T20:41:13Z</dd>
+  </dl>
+</div>
+
+<div class="refresh-note">
+  <strong>Refreshed</strong> from a review at <code>034c8710ab7</code> (2026-08-07T19:32:38Z). The PR was merged with a rewritten/rebased branch — old head is not an ancestor of the new one, and <code>tide.jsonnet</code> gained a net +151 lines. All four findings from the previous review were re-verified against the merged content below; three are fixed, one (the sustained-4h threshold) improved incidentally. One new should-fix surfaced in the added code.
+</div>
+
+<h2>Verdict</h2>
+<div class="verdict">
+  <p><strong>Approve</strong> (post-merge) — no blocking issues remain; one minor should-fix worth a small follow-up.</p>
+  <p>The previously blocking merge-count double-counting bug is fixed correctly: the correction term now uses <code>min_over_time(merges_sum[window] @ end())</code> (the first observed value) instead of the current value, and the fallback chain was extended so groups present only in the correction term are no longer dropped. The empty-legend fallback series issue is also fixed with an explicit <code>"—"</code> label. The one remaining item is a narrow NaN-on-zero-volume edge case in a new panel, not a data-correctness regression.</p>
+</div>
+
+<h2>What this PR does</h2>
+<ul>
+  <li>Rewrites the Tide Grafana dashboard, replacing the legacy <code>graphPanel</code>-based layout with stat, bar-gauge, timeseries, status-history and text panels.</li>
+  <li>Adds an operational top row: pod restarts over 24h, sync/status query-shard error and partial counts, and sync-loop timing.</li>
+  <li>Adds merge-throughput views — per-org merges over 3h, sliding 3h/24h trends, and a "last 1h vs. same hour yesterday" comparison — using a lazy-series-creation correction for <code>merges_sum</code>.</li>
+  <li>Adds pool-health views — current nonzero pool sizes with a staleness guard, pool-size history, and a "nonzero pool but no merges in 4h" bar gauge.</li>
+  <li><strong>Since previous review:</strong> the branch was rewritten before merge, adding a <code>collapseRowsExcept</code> helper (post-processes the panel list so collapsed Grafana rows nest their members correctly) and a new <code>statusHistoryPanel</code> builder (a repo/branch-vs-time status grid), and fixing the four issues raised in the prior review pass.</li>
+</ul>
+
+<h2>Findings</h2>
+
+<h3><span class="tag t-should">Should fix</span><code>queryDurationBucketHistoryPanel</code> divides by <code>total</code> with no <code>&gt; 0</code> guard, unlike its sibling</h3>
+<div class="finding">
+  <p class="where"><code>clusters/app.ci/openshift-user-workload-monitoring/mixins/_grafana_dashboards/tide.jsonnet:374-389</code></p>
+<pre><code>.addTarget(prometheus.target(
+    '(%s) / (%s)' % [bucket('1'), total],
+    legendFormat='&lt;1s',
+)).addTarget(prometheus.target(
+    '(%s) / (%s)' % [bucket('5', '1'), total],
+    legendFormat='1-5s',
+)) …</code></pre>
+  <p>When a controller has zero queries in a 5m window, <code>total</code> is 0 and all five series evaluate <code>0/0 = NaN</code> simultaneously. The sibling <code>prsReturnedHistoryPanel</code> (same file, ~line 648) guards the identical pattern with <code>'(%s) / (%s) &gt; 0' % [bucket(...), total]</code>, producing a clean gap instead. This panel should apply the same guard.</p>
+</div>
+
+<h2>Resolved since previous review (at <code>034c8710ab7</code>)</h2>
+
+<div class="finding resolved">
+  <h3><span class="tag t-ok">Fixed</span>merges_sum lazy-creation correction was double-counting merges</h3>
+  <p class="where"><code>clusters/app.ci/openshift-user-workload-monitoring/mixins/_grafana_dashboards/tide.jsonnet:707-728</code></p>
+  <p><code>newSinceWindow</code> now uses <code>min_over_time(merges_sum[window] @ end())</code> — the first observed value in the window — instead of the current value, matching the fix suggested previously. A code comment now documents the reasoning.</p>
+</div>
+
+<div class="finding resolved">
+  <h3><span class="tag t-ok">Fixed</span><code>((plain) + (new)) or (plain)</code> dropped groups present only in the correction term</h3>
+  <p class="where"><code>clusters/app.ci/openshift-user-workload-monitoring/mixins/_grafana_dashboards/tide.jsonnet:710</code></p>
+  <p>Fallback chain extended: <code>'((%s) + (%s)) or (%s) or (%s)' % [plain, newSinceWindow, newSinceWindow, plain]</code> — <code>newSinceWindow</code> is now its own fallback term too, so previously-dropped groups are recovered.</p>
+</div>
+
+<div class="finding resolved">
+  <h3><span class="tag t-ok">Fixed</span><code>byName: ''</code> override did not hide the <code>or vector(0)</code> fallback series</h3>
+  <p class="where"><code>clusters/app.ci/openshift-user-workload-monitoring/mixins/_grafana_dashboards/tide.jsonnet:582</code></p>
+  <p>The fallback now explicitly labels the zero-series instead of relying on an empty legend match: <code>'(%s) &gt; 0 or label_replace(vector(0), "org_shard", "—", "", "")' % counts</code>. The brittle <code>byName: ''</code> matcher is gone.</p>
+</div>
+
+<div class="finding resolved">
+  <h3><span class="tag t-ok">Improved</span>"sustained 4h" gate was looser than its description claimed</h3>
+  <p class="where"><code>clusters/app.ci/openshift-user-workload-monitoring/mixins/_grafana_dashboards/tide.jsonnet:1078</code></p>
+  <p>Threshold tightened from <code>&gt;= 42</code> to <code>&gt;= 47</code> (of 49 <code>[4h:5m]</code> points), tolerating at most ~10 minutes of missing data — now consistent with the "~10m" description. Unclear whether this was a deliberate fix; worth confirming with the author.</p>
+</div>
+
+<div class="finding resolved">
+  <h3><span class="tag t-ok">Fixed</span>Dead locals <code>graphPanel</code> / <code>legendConfig</code></h3>
+  <p class="where">previously <code>clusters/app.ci/openshift-user-workload-monitoring/mixins/_grafana_dashboards/tide.jsonnet:4,10</code></p>
+  <p>Both locals were removed entirely in this same rewrite.</p>
+</div>
+
+<h2>Things I checked and was fine with</h2>
+<ul>
+  <li>Diff between the previously-reviewed <code>034c8710ab7</code> and merged <code>beae161108e</code>: net +151 lines in <code>tide.jsonnet</code> (240 insertions / 89 deletions); old head not an ancestor of new (branch rewritten before merge).</li>
+  <li>All four original findings individually re-verified against the merged content via <code>git show</code> — not just taken on faith from an automated re-check.</li>
+  <li>New <code>collapseRowsExcept</code> helper: the index arithmetic for nesting panels under collapsed rows (<code>nextRowAfter</code> / <code>rowOwning</code> / <code>isCollapsedRow</code>) is internally consistent.</li>
+  <li>New <code>statusHistoryPanel</code> builder and the p95/p99 stacked-band technique in <code>queryDurationHistoryPanel</code> — read through, no issues found.</li>
+  <li><code>prsReturnedHistoryPanel</code>'s <code>&gt; 0</code> guard confirmed present, as the reference pattern the sibling panel is missing.</li>
+  <li>PR merge state: merged 2026-08-07T20:41:13Z by openshift-merge-bot; approved by hector-vido (<code>/lgtm</code>) and author self-approval; all Prow tests passed.</li>
+</ul>
+
+<h2>Open questions for the author</h2>
+<ul>
+  <li>Was the <code>queryDurationBucketHistoryPanel</code> NaN-on-zero-total case noticed, or did <code>prsReturnedHistoryPanel</code>'s guard just not get copied over when this panel was added?</li>
+  <li>Was the <code>&gt;= 42</code> → <code>&gt;= 47</code> sustained-pool threshold change deliberate, or a side effect of another adjustment in the same commit?</li>
+  <li>Since this is already merged, do you want a small follow-up PR for the <code>queryDurationBucketHistoryPanel</code> NaN guard, or is it low-priority enough to bundle with other dashboard tweaks?</li>
+</ul>
+
+</div>
+</body>
+</html>
