@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Review of openshift/release#83221</title>
+<style>
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    line-height: 1.6;
+    max-width: 900px;
+    margin: 2rem auto;
+    padding: 0 1.5rem;
+    color: #1a1a1a;
+  }
+  code, pre {
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+    font-size: 0.9em;
+  }
+  pre {
+    background: #f5f5f5;
+    border: 1px solid #ddd;
+    border-radius: 6px;
+    padding: 0.75rem 1rem;
+    overflow-x: auto;
+  }
+  header {
+    border-bottom: 2px solid #333;
+    padding-bottom: 1rem;
+    margin-bottom: 1.5rem;
+  }
+  header dl {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.25rem 1rem;
+    margin: 0.5rem 0 0 0;
+  }
+  header dt { font-weight: 600; color: #555; }
+  header dd { margin: 0; }
+  h1 { font-size: 1.4rem; margin-bottom: 0.25rem; }
+  h2 { border-bottom: 1px solid #ccc; padding-bottom: 0.25rem; margin-top: 2rem; }
+  .verdict {
+    font-size: 1.1rem;
+    font-weight: 600;
+    padding: 0.75rem 1rem;
+    border-radius: 6px;
+    background: #fff3cd;
+    border: 1px solid #ffe69c;
+  }
+  .finding {
+    border: 1px solid #ddd;
+    border-radius: 6px;
+    padding: 1rem;
+    margin-bottom: 1rem;
+  }
+  .finding h3 { margin-top: 0; }
+  .sev {
+    display: inline-block;
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    padding: 0.15rem 0.5rem;
+    border-radius: 4px;
+    margin-right: 0.5rem;
+    vertical-align: middle;
+  }
+  .sev-blocking { background: #f8d7da; color: #842029; }
+  .sev-should-fix { background: #fff3cd; color: #664d03; }
+  .sev-nit { background: #e2e3e5; color: #41464b; }
+  .sev-question { background: #cff4fc; color: #055160; }
+  .loc { color: #555; font-size: 0.9em; margin: 0.25rem 0 0.75rem 0; }
+  .hl { background: #ffe08a; }
+  ul { padding-left: 1.4rem; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Review of <a href="https://github.com/openshift/release/pull/83221">openshift/release#83221</a></h1>
+  <dl>
+    <dt>Title</dt><dd>gather-must-gather: retry camgi download, don't fail gather on it</dd>
+    <dt>Head SHA</dt><dd><code>5ba9af0b7b011af72bbba175b8ac96c782ef3756</code></dd>
+    <dt>Base branch</dt><dd><code>main</code></dd>
+    <dt>Reviewed at</dt><dd>2026-08-11T14:31:42Z</dd>
+  </dl>
+</header>
+
+<h2>Verdict</h2>
+<div class="verdict">Request changes</div>
+<p>
+The core fix in <code>gather-must-gather-commands.sh</code> is sound and has already survived two
+CodeRabbit review rounds — the errexit handling around the C2S/SC2S proxy scripts is correct, and
+the non-fatal camgi call site is wired up properly. But an identical, unfixed copy of
+<code>installCamgi</code> lives in a sibling script and reproduces the exact bug this PR is fixing,
+and the new retry loop reinvents what <code>curl --retry</code> already does elsewhere in this repo
+while dropping <code>--fail</code>, which lets an HTTP error page silently masquerade as a
+successful download.
+</p>
+
+<h2>What this PR does</h2>
+<ul>
+  <li>Wraps the camgi tarball download (curl + tar + sha256sum) in a hand-rolled retry loop: 3 attempts, 5s/10s backoff.</li>
+  <li>Changes the <code>installCamgi</code> call site from a bare statement to an <code>if</code> condition, so a persistent download failure is now a non-fatal warning instead of tripping <code>errexit</code>.</li>
+  <li>Adds explicit status checks around <code>source unset-proxy.sh</code> / <code>source proxy-conf.sh</code> for C2S/SC2S clusters, since those calls run inside the now-suspended-errexit <code>if</code> body and must stay fatal on their own failure.</li>
+  <li>Cleans up partial camgi report files (`camgi.html`) when report generation or copy fails.</li>
+</ul>
+
+<h2>Findings</h2>
+
+<div class="finding">
+  <span class="sev sev-should-fix">Should fix</span><h3>Sibling script has an identical unfixed installCamgi</h3>
+  <p class="loc"><code>ci-operator/step-registry/storage/destroy/must-gather-before-destroy/storage-destroy-must-gather-before-destroy-commands.sh:208-233</code></p>
+  <pre>function installCamgi() {
+    CAMGI_VERSION="0.12.0"
+    pushd /tmp
+    ...
+    <span class="hl">curl -L -o camgi.tar https://github.com/elmiko/camgi.rs/releases/download/...</span>
+    <span class="hl">tar xvf camgi.tar</span>
+    <span class="hl">sha256sum -c camgi.sha256</span>
+    echo "camgi version $CAMGI_VERSION downloaded"
+    ...
+}
+...
+<span class="hl">installCamgi</span>
+/tmp/camgi "${ARTIFACT_DIR}/must-gather" > "${ARTIFACT_DIR}/must-gather/camgi.html"</pre>
+  <p>
+  This script has a near-copy of the pre-fix <code>installCamgi</code>: bare curl, no retry, and a
+  bare (non-<code>if</code>) call site. Under <code>set -o errexit</code>, the same transient DNS
+  blip that motivated this PR's fix (curl exit 6) still kills the whole must-gather-before-destroy
+  step here. Either this PR should fix it too, or the author should confirm it's tracked separately.
+  </p>
+</div>
+
+<div class="finding">
+  <span class="sev sev-should-fix">Should fix</span><h3>Hand-rolled retry loop instead of curl --retry, missing --fail</h3>
+  <p class="loc"><code>ci-operator/step-registry/gather/must-gather/gather-must-gather-commands.sh:280-290</code></p>
+  <pre>local attempt camgi_downloaded=false
+for attempt in 1 2 3; do
+  if <span class="hl">curl -L --connect-timeout 30 --max-time 60</span> -o camgi.tar https://github.com/elmiko/camgi.rs/releases/download/... \
+    && tar xvf camgi.tar \
+    && sha256sum -c camgi.sha256; then
+    camgi_downloaded=true
+    break
+  fi
+  echo "WARNING: camgi download attempt ${attempt}/3 failed."
+  [ "$attempt" -lt 3 ] && sleep $((5 * attempt))
+done</pre>
+  <p>
+  Established repo precedent for exactly this is curl's own retry flags — e.g.
+  <code>hypershift-k8sgpt-commands.sh:14</code>
+  (<code>curl --fail --retry 8 --retry-all-errors -sS -L ...</code>) and
+  <code>aws-provision-bastionhost-commands.sh:115</code>
+  (<code>curl -sSLf --retry 3 --connect-timeout 30 --max-time 60 ...</code>). The hand-rolled loop
+  duplicates that logic, and more importantly omits <code>--fail</code>/<code>-f</code>: if the
+  GitHub release URL ever returns an HTTP error (404, rate limit), curl exits 0 and writes the error
+  body into <code>camgi.tar</code>, so the download looks like it "succeeded" — the failure is only
+  caught incidentally by <code>tar xvf</code> choking on non-tar content, after burning a full
+  attempt and backoff.
+  </p>
+</div>
+
+<h2>Things I checked and was fine with</h2>
+<ul>
+  <li>errexit handling around the C2S/SC2S proxy script sourcing (lines 260-275, 298-307) — correct. <code>source</code> runs inside a suspended-errexit <code>if</code> condition body, and its own failure is explicitly checked and <code>exit 1</code>'d, so it stays fatal despite <code>installCamgi</code>'s own call site becoming non-fatal.</li>
+  <li>call site change (<code>if installCamgi; then ... else ... fi</code>, lines 374-385) correctly branches on the new non-fatal return, with nested non-fatal handling for camgi report generation and copy failures too.</li>
+  <li>retry backoff values (5s, 10s) and curl timeouts (30s connect / 60s max) are reasonable.</li>
+</ul>
+
+<h2>Open questions for the author</h2>
+<ul>
+  <li>Is <code>storage-destroy-must-gather-before-destroy-commands.sh</code> intentionally out of scope for this PR (tracked in a separate follow-up), or was the duplicate <code>installCamgi</code> just missed?</li>
+  <li>Any reason to prefer the hand-rolled retry loop over <code>curl --retry --retry-all-errors --fail</code>, given that's the pattern already used elsewhere in this repo?</li>
+</ul>
+
+</body>
+</html>
