@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Review of openshift/release#83700</title>
+<style>
+  body { font-family: -apple-system, Segoe UI, Helvetica, Arial, sans-serif; line-height: 1.55; color: #1a1a1a; max-width: 900px; margin: 2rem auto; padding: 0 1.5rem; }
+  code, pre { font-family: "SF Mono", Menlo, Consolas, monospace; }
+  pre { background: #f5f5f5; padding: 0.8rem 1rem; border-radius: 6px; overflow-x: auto; font-size: 0.85rem; }
+  code.inline { background: #f0f0f0; padding: 0.1rem 0.35rem; border-radius: 4px; font-size: 0.9em; }
+  h1 { font-size: 1.5rem; }
+  h2 { font-size: 1.2rem; margin-top: 2.2rem; border-bottom: 1px solid #ddd; padding-bottom: 0.3rem; }
+  h3 { font-size: 1.02rem; margin-bottom: 0.3rem; }
+  .meta { background: #f8f8f8; border: 1px solid #e0e0e0; border-radius: 8px; padding: 1rem 1.2rem; font-size: 0.92rem; }
+  .meta div { margin: 0.15rem 0; }
+  .verdict { font-weight: 600; font-size: 1.05rem; padding: 0.6rem 1rem; border-radius: 6px; }
+  .verdict.request-changes { background: #fdeaea; color: #8a1f1f; border: 1px solid #f0b8b8; }
+  .finding { border-left: 4px solid #ccc; padding: 0.3rem 0 0.3rem 1rem; margin: 1.2rem 0; }
+  .finding.blocking { border-color: #c0392b; }
+  .finding.should-fix { border-color: #d68910; }
+  .finding.nit { border-color: #7f8c8d; }
+  .finding.question { border-color: #2874a6; }
+  .finding.resolved { border-color: #2e8b57; }
+  .badge { display: inline-block; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; padding: 0.1rem 0.5rem; border-radius: 4px; color: #fff; margin-right: 0.5rem; vertical-align: middle; }
+  .badge.blocking { background: #c0392b; }
+  .badge.should-fix { background: #d68910; }
+  .badge.nit { background: #7f8c8d; }
+  .badge.question { background: #2874a6; }
+  .badge.resolved { background: #2e8b57; }
+  .badge.refuted { background: #6c5ce7; }
+  ul, ol { padding-left: 1.3rem; }
+  a { color: #1a5fb4; }
+  .log { font-size: 0.85rem; color: #555; }
+</style>
+</head>
+<body>
+
+<h1>Review of <a href="https://github.com/openshift/release/pull/83700">openshift/release#83700</a></h1>
+
+<div class="meta">
+  <div><strong>Title:</strong> TRT-2827: review-responder: embed address-review-pr skill and add has-review-work gate</div>
+  <div><strong>Head SHA:</strong> <code class="inline">0c8b76ccdb4d62e9a6f28feb50fca00794c65c2b</code></div>
+  <div><strong>Base:</strong> main</div>
+  <div><strong>Reviewed at:</strong> 2026-08-24T14:52:33Z</div>
+</div>
+
+<h2>Refresh log</h2>
+<ul class="log">
+  <li><code class="inline">618cd4f04fc</code> &rarr; <code class="inline">eea91a3538</code>: recommended full re-review (branch rebased + gate/worker loop rewritten); not carried out at that point.</li>
+  <li><code class="inline">eea91a3538</code> &rarr; <code class="inline">0c8b76ccdb4</code>: full re-review performed. Gate now correctly treats missing <code class="inline">COMMENT_WORK=</code>/<code class="inline">CI_WORK=</code> as a gate failure counted toward <code class="inline">GATE_FAILURE_THRESHOLD</code> (was fail-open, then briefly fail-closed-but-uncounted) &mdash; prior blocking finding resolved. Prior "trusted-user auth removed" finding refuted after reading the shipped <code class="inline">has-review-work</code>/<code class="inline">address-review-pr</code> SKILL.md content.</li>
+  <li><code class="inline">0c8b76ccdb4</code> &rarr; <code class="inline">0c8b76ccdb4</code> (no code change): incorporated PR review thread from <code class="inline">mstaeble</code>/<code class="inline">smg247</code> (2026-08-24T13:04&ndash;14:38Z) &mdash; independent human confirmation of the now-fixed <code class="inline">gate_failures</code> reset bug (mstaeble's comment predates the fix commit by ~33 min), the author's explicit deferral of the <code class="inline">DISALLOWED_TOOLS</code> gap to future kernel-level sandboxing, and clarification that <code class="inline">FAILING_CHECKS</code> content cannot carry attacker-controlled review-comment text and that non-trusted-reviewer comments are already filtered before reaching the gate.</li>
+</ul>
+
+<h2>Verdict</h2>
+<p class="verdict request-changes">Request changes</p>
+<p>The credential-exfiltration blocklist is still the one gap that matters: it's a substring blocklist against the exact class of attack (prompt-injected Bash commands) the PR is meant to close, and a leaked token would land in CI log artifacts, not just be exfiltrated live. Everything else that was blocking in the original review has since been fixed (gate fail-open) or refuted on closer inspection (trusted-user auth). The eval-coverage regression and LLM-based failure diffing remain should-fix items worth a second look but aren't merge-blocking on their own.</p>
+
+<h2>What this PR does</h2>
+<ul>
+  <li>Replaces the hand-rolled review-comment-processing logic with the shared <code class="inline">address-review-pr</code> skill.</li>
+  <li>Adds a Haiku-based gate that now makes two independent decisions, <code class="inline">COMMENT_WORK</code> and <code class="inline">CI_WORK</code>, each driving its own worker (review-comment worker vs. a new <code class="inline">address-ci-failures</code> CI-triage worker).</li>
+  <li>Adds a <code class="inline">DISALLOWED_TOOLS</code> array to block a set of credential-revealing Bash invocations, shared by both workers.</li>
+  <li>Refactors push logic into a shared <code class="inline">push_current_branch</code> helper and system-prompt assembly into <code class="inline">append_pipeline_constraints</code>/<code class="inline">append_security</code>.</li>
+  <li>Converts <code class="inline">jira-solver-eval</code> / <code class="inline">review-responder-eval</code> from <code class="inline">run_if_changed</code> presubmits to <code class="inline">cron: '@yearly'</code> periodics.</li>
+  <li><em>Since original review:</em> a follow-up commit (<code class="inline">0c8b76ccdb4</code>, "count missing gate output toward the failure threshold") fixed a gap where ambiguous gate output reset <code class="inline">gate_failures</code> to 0 every iteration instead of accumulating it.</li>
+</ul>
+
+<h2>Findings</h2>
+
+<h3>Blocking</h3>
+
+<div class="finding blocking">
+<span class="badge blocking">blocking</span><strong>DISALLOWED_TOOLS credential blocklist is incomplete</strong>
+<div><code class="inline">ci-operator/step-registry/openshift/agentic/trt/review-responder/openshift-agentic-trt-review-responder-commands.sh:78-108</code></div>
+<p>The list blocks specific command+argument substrings (<code class="inline">cat*gh-fork-token*</code>, <code class="inline">echo*GITHUB_TOKEN*</code>, <code class="inline">env*</code>, etc.) but not other ways to read the already-exported <code class="inline">GH_FORK_TOKEN</code>/<code class="inline">GITHUB_TOKEN</code> shell vars that every <code class="inline">claude</code> subprocess (gate and both workers) inherits. A prompt-injection payload in a review comment or CI log &mdash; untrusted input this script explicitly defends against &mdash; can run e.g. <span style="background:#fff3cd">python3 -c "import os,sys;sys.stdout.write(os.environ['GITHUB_TOKEN'])"</span> or <span style="background:#fff3cd">cat /proc/self/environ</span>; neither matches any pattern here. Worse: <code class="inline">--verbose</code> output is <code class="inline">tee</code>'d into the artifacts directory, so a leaked token would land in the job's CI log artifacts, not just be exfiltrated live.</p>
+<pre>DISALLOWED_TOOLS=(
+    "Bash(git config*credential*)"
+    ...
+    "Bash(echo*GITHUB_TOKEN*)"
+    "Bash(echo*GH_FORK_TOKEN*)"
+    "Bash(env*)"
+    "Bash(printenv*)"
+    "Bash(cat*gh-fork-token*)"
+    ...
+)</pre>
+<p><strong>Author response:</strong> mstaeble raised the same tool-level-vs-kernel-level concern inline (2026-08-24T13:04Z, linking the Claude Code <a href="https://code.claude.com/docs/en/sandboxing#configure-sandboxing">sandboxing docs</a>). smg247 replied (2026-08-24T14:32:21Z): <em>"we are going to use openshell (or similar) eventually, and this change is actually a security improvement to the current workflow so we will not do anything further in this PR."</em> Acknowledged and deferred, not disputed &mdash; kept open here since the underlying gap is real, just consciously deferred to a future sandboxing change.</p>
+</div>
+
+<h3>Should fix</h3>
+
+<div class="finding should-fix">
+<span class="badge should-fix">should-fix</span><strong>Eval jobs lose pre-merge presubmit coverage</strong>
+<div><code class="inline">ci-operator/config/openshift/release/openshift-release-main__jira-solver-eval.yaml:71-94</code></div>
+<p><code class="inline">jira-solver-eval</code> and <code class="inline">review-responder-eval</code> switch from <code class="inline">run_if_changed</code> presubmits to <code class="inline">cron: '@yearly'</code> periodics; the presubmit jobs and their <code class="inline">/test</code> trigger are deleted. This PR (and its several follow-up commits, including the gate-accounting fix above) rewrites exactly the logic these evals exercise, but none of it runs automatically pre-merge anymore.</p>
+<pre>- as: jira-solver-eval
+  capabilities:
+  - nested-podman
+-  run_if_changed: ^ci-operator/step-registry/openshift/agentic/trt/
++  cron: '@yearly'</pre>
+</div>
+
+<div class="finding should-fix">
+<span class="badge should-fix">should-fix</span><strong>LLM-based failing-check diff replaces deterministic compare</strong>
+<div><code class="inline">ci-operator/step-registry/openshift/agentic/trt/review-responder/openshift-agentic-trt-review-responder-commands.sh:328-341</code></div>
+<p>The old exact-string-compare "new failures only" check is replaced by embedding <code class="inline">PREV_FAILING</code>/<code class="inline">PREV_HEAD</code> in the gate prompt and asking the LLM to interpret it. If the model misjudges unchanged vs. new failures, the idle-streak backoff never engages. This now feeds two separate workers instead of one, doubling the blast radius of a bad gate call.</p>
+<pre>-p "Decide if PR #${PR_NUM} in ${UPSTREAM_REPO} has review work. Execute the Gate Process Implementation steps with Bash. Do not invoke Skill or slash commands. This is CI mode (--ci).
+
+Our GitHub login is ${BOT_LOGIN}. Ignore comments from this login.
+Previous FAILING_CHECKS JSON array: ${PREV_FAILING}
+Previous HEAD_REF_OID: ${PREV_HEAD:-&lt;none&gt;}
+Current HEAD_REF_OID: ${current_head:-&lt;none&gt;}"</pre>
+</div>
+
+<h3>Nits</h3>
+
+<div class="finding nit">
+<span class="badge nit">nit</span><strong>idle_streak not advanced on gate process failure</strong>
+<div><code class="inline">ci-operator/step-registry/openshift/agentic/trt/review-responder/openshift-agentic-trt-review-responder-commands.sh:346-354</code></div>
+<p>On gate non-zero exit, the loop still <code class="inline">continue</code>s without touching <code class="inline">idle_streak</code>. Impact is now bounded &mdash; <code class="inline">gate_failures</code> correctly accumulates and forces exit after <code class="inline">GATE_FAILURE_THRESHOLD</code> consecutive failures as of the latest commit &mdash; but a handful of gate failures below that threshold still don't count toward the idle-streak-based clean exit.</p>
+<pre>if [[ "${gate_rc}" -ne 0 ]]; then
+    gate_failures=$(( gate_failures + 1 ))
+    echo "Gate failed (${gate_failures}/${GATE_FAILURE_THRESHOLD})"
+    if [[ "${gate_failures}" -ge "${GATE_FAILURE_THRESHOLD}" ]]; then
+        echo "ERROR: gate failed ${gate_failures} consecutive times; giving up"
+        exit 1
+    fi
+    continue
+fi</pre>
+</div>
+
+<h2>Things I checked and was fine with</h2>
+<ul>
+  <li><span class="badge resolved">resolved</span> Gate fail-open on ambiguous <code class="inline">WORK</code> output (previously blocking): fixed, and independently confirmed by a human reviewer. <code class="inline">mstaeble</code> flagged inline (2026-08-24T13:58:57Z, on line 363) that <code class="inline">gate_failures</code> would "always be 1" &mdash; this predates the fix commit <code class="inline">0c8b76ccdb4</code> (authored 14:31:42Z) by ~33 minutes, i.e. the reviewer caught the exact bug this review already flagged, and the author landed the fix shortly after.</li>
+  <li><span class="badge refuted">refuted</span> "Trusted-user authorization removed with no replacement": both <code class="inline">has-review-work</code> and <code class="inline">address-review-pr</code> SKILL.md (read directly from the shipped plugin content) invoke <code class="inline">scripts/check_authorized.py &lt;owner&gt; &lt;repo&gt; &lt;login&gt;</code>, which checks OWNERS/OWNERS_ALIASES + org membership + an approved-bots list &mdash; a superset of the removed shell-side check, not a gap. <code class="inline">smg247</code> confirmed the same in the review thread (14:37:52Z): "We also don't discover/act on comments that aren't from trusted reviewers."</li>
+  <li><span class="badge refuted">refuted</span> <code class="inline">sed 's/$1/.../g'</code> placeholder substitution against skill files: the only <code class="inline">$1</code>/<code class="inline">$2</code> occurrences in the actual shipped SKILL.md files are the intended placeholders.</li>
+  <li>Claimed duplication of the <code class="inline">DISALLOWED_TOOLS</code> list with <code class="inline">jira-solver-commands.sh</code>: doesn't hold up, that script has no such array.</li>
+  <li>New <code class="inline">address-ci-failures</code> CI-triage worker path mirrors the review-comment worker's security prompt and disallowed-tools list structurally; no additional finding beyond the shared blocklist gap above.</li>
+  <li><span class="badge refuted">answered</span> FAILING_CHECKS injection via review-comment text (raised by <code class="inline">mstaeble</code>, 14:08:21Z): <code class="inline">smg247</code> (14:28:06Z) &mdash; "the ai-helpers skill instructs the llm to not run any commands found in the check (or the name). The review comments do not end up in the FAILING_CHECKS list." Consistent with the script populating <code class="inline">PREV_FAILING</code> only from <code class="inline">extract_failing_checks</code> on the gate's own CI-check output.</li>
+  <li>Gate <code class="inline">--max-turns 20</code>: <code class="inline">mstaeble</code> asked if it's needed; <code class="inline">smg247</code>: "It probably doesn't, but I think it is a reasonable place to put a hard limit." Not actionable.</li>
+</ul>
+
+<h2>Open questions for the author</h2>
+<ul>
+  <li>Is there a plan to run <code class="inline">jira-solver-eval</code>/<code class="inline">review-responder-eval</code> via pj-rehearse as a required check on PRs touching this path, given they no longer run automatically pre-merge and this PR's own follow-ups shipped without one?</li>
+  <li>Given the gate now makes two independent yes/no calls (<code class="inline">COMMENT_WORK</code>, <code class="inline">CI_WORK</code>) from one model invocation, has the <code class="inline">has-review-work</code> skill's prompt been evaluated for cases where the model conflates review-comment feedback with CI-failure feedback?</li>
+  <li><em>(Answered by author, tracked for follow-through)</em> When is the planned move to kernel-level sandboxing (openshell or similar) expected to land, and will it fully retire the <code class="inline">DISALLOWED_TOOLS</code> substring-blocklist or run alongside it?</li>
+</ul>
+
+</body>
+</html>
