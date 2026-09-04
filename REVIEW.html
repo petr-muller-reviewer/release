@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Review: openshift/release#83149</title>
+<style>
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    line-height: 1.6;
+    color: #1a1a1a;
+    max-width: 860px;
+    margin: 2rem auto;
+    padding: 0 1.5rem;
+    background: #fdfdfd;
+  }
+  code, pre {
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+    font-size: 0.9em;
+  }
+  pre {
+    background: #f4f4f4;
+    border: 1px solid #ddd;
+    border-radius: 6px;
+    padding: 0.8rem 1rem;
+    overflow-x: auto;
+  }
+  code.inline {
+    background: #f0f0f0;
+    padding: 0.1em 0.35em;
+    border-radius: 4px;
+  }
+  header {
+    border-bottom: 2px solid #333;
+    padding-bottom: 1rem;
+    margin-bottom: 1.5rem;
+  }
+  header dl {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.2rem 1rem;
+    margin: 0.5rem 0 0 0;
+  }
+  header dt { font-weight: 600; color: #555; }
+  header dd { margin: 0; }
+  h1 { font-size: 1.4rem; margin-bottom: 0.2rem; }
+  h2 {
+    margin-top: 2rem;
+    border-bottom: 1px solid #ccc;
+    padding-bottom: 0.3rem;
+  }
+  .verdict {
+    background: #fff3cd;
+    border-left: 4px solid #e0a800;
+    padding: 0.8rem 1rem;
+    border-radius: 0 6px 6px 0;
+  }
+  .verdict .bottom-line { font-weight: 700; font-size: 1.05em; }
+  .finding {
+    border: 1px solid #e2e2e2;
+    border-radius: 8px;
+    padding: 1rem 1.2rem;
+    margin-bottom: 1rem;
+  }
+  .finding.blocking { border-left: 5px solid #d9534f; }
+  .finding.should-fix { border-left: 5px solid #e0a800; }
+  .finding.nit { border-left: 5px solid #5bc0de; }
+  .finding h3 { margin: 0 0 0.5rem 0; font-size: 1.05rem; }
+  .badge {
+    display: inline-block;
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    padding: 0.15em 0.5em;
+    border-radius: 4px;
+    margin-right: 0.5em;
+    color: #fff;
+  }
+  .badge.blocking { background: #d9534f; }
+  .badge.should-fix { background: #e0a800; }
+  .badge.nit { background: #5bc0de; }
+  .badge.question { background: #6c757d; }
+  ul { padding-left: 1.3rem; }
+  .loc { color: #555; font-size: 0.85em; margin-bottom: 0.5rem; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Review: TRT-2618: resource watch env var support</h1>
+  <dl>
+    <dt>PR</dt><dd><a href="https://github.com/openshift/release/pull/83149">openshift/release#83149</a></dd>
+    <dt>Head SHA</dt><dd><code class="inline">6449ad8dec2effcb94d9875b5eb8cf7529ea3f75</code></dd>
+    <dt>Base</dt><dd><code class="inline">main</code></dd>
+    <dt>Reviewed at</dt><dd>2026-08-12T11:24:57Z</dd>
+  </dl>
+</header>
+
+<section class="verdict">
+  <div class="bottom-line">Request changes</div>
+  <p>The refactor of the resource-watch observer script (splitting <code class="inline">run-resourcewatch</code> and <code class="inline">run-monitor</code> behind separate env-var gates) is clean and well documented, but the config update only fixes up the <code class="inline">nightly-5.1</code> job to preserve prior behavior. The near-identical <code class="inline">e2e-gcp-ovn-rt</code> jobs in <code class="inline">nightly-5.0</code> and <code class="inline">nightly-4.22</code> already rely on <code class="inline">run-monitor</code> running and will silently lose that coverage once this merges, with nothing in the PR indicating this is intentional.</p>
+</section>
+
+<h2>What this PR does</h2>
+<ul>
+  <li>Splits the previously-monolithic <code class="inline">observers-resource-watch</code> observer behavior into two independently gated pieces: <code class="inline">run-resourcewatch</code> (data collection) and <code class="inline">run-monitor</code> (disruption/invariant test execution).</li>
+  <li>Adds <code class="inline">RESOURCE_MONITOR_ENABLED</code> (default <code class="inline">"false"</code>) to gate <code class="inline">run-monitor</code>, and <code class="inline">RESOURCE_EVENT_COLLECTION_ENABLED</code> (default <code class="inline">"false"</code>) to gate a new <code class="inline">--enable-events</code> flag on <code class="inline">run-resourcewatch</code>.</li>
+  <li>Previously <code class="inline">run-monitor</code> always ran whenever the observer was enabled (<code class="inline">RESOURCE_WATCH_ENABLED: "true"</code>); now it only runs if the new <code class="inline">RESOURCE_MONITOR_ENABLED</code> flag is also set.</li>
+  <li>Updates <code class="inline">nightly-5.1.yaml</code>'s <code class="inline">e2e-gcp-ovn-rt</code> job to set both new flags to <code class="inline">"true"</code>, preserving its existing run-monitor behavior.</li>
+  <li>Does <strong>not</strong> update <code class="inline">nightly-5.0.yaml</code>'s or <code class="inline">nightly-4.22.yaml</code>'s byte-identical <code class="inline">e2e-gcp-ovn-rt</code> jobs — 5.0 gets only <code class="inline">RESOURCE_EVENT_COLLECTION_ENABLED</code>, 4.22 gets nothing; neither gets <code class="inline">RESOURCE_MONITOR_ENABLED</code>.</li>
+</ul>
+
+<h2>Findings</h2>
+
+<h3>Blocking</h3>
+<div class="finding blocking">
+  <h3><span class="badge blocking">Blocking</span>run-monitor silently disabled for nightly-5.0 and nightly-4.22 e2e-gcp-ovn-rt jobs</h3>
+  <div class="loc"><code class="inline">ci-operator/step-registry/observers/resource-watch/observers-resource-watch-commands.sh:45-48</code>, <code class="inline">ci-operator/config/openshift/release/openshift-release-main__nightly-5.0.yaml:1654-1657</code>, <code class="inline">ci-operator/config/openshift/release/openshift-release-main__nightly-4.22.yaml:1521-1524</code></div>
+  <p><code class="inline">run-monitor</code> (disruption/invariant tests, <code class="inline">run-monitor.log</code> artifacts) now only executes when <code class="inline">RESOURCE_MONITOR_ENABLED == "true"</code>, defaulting to <code class="inline">"false"</code>. Both nightly-5.0 and nightly-4.22 already have <code class="inline">RESOURCE_WATCH_ENABLED: "true"</code> on the near-identical <code class="inline">e2e-gcp-ovn-rt</code> job (which relied on the old unconditional behavior), but this PR only adds <code class="inline">RESOURCE_MONITOR_ENABLED: "true"</code> to the 5.1 copy of that job. After merge, 5.0 and 4.22 silently lose disruption/invariant coverage and <code class="inline">run-monitor</code> artifacts on this periodic while 5.1 keeps working — with no comment or commit rationale suggesting this divergence is intentional. Reads as a copy/paste omission across the three near-duplicate job definitions.</p>
+<pre># nightly-5.0.yaml (unchanged behavior would require RESOURCE_MONITOR_ENABLED too)
+env:
+  COMPUTE_NODE_TYPE: n2-standard-8
+  <span style="background:#ffe0e0">RESOURCE_EVENT_COLLECTION_ENABLED: "true"</span>
+  RESOURCE_WATCH_ENABLED: "true"
+  RT_ENABLED: "true"
+
+# nightly-4.22.yaml (not touched by this PR at all)
+env:
+  COMPUTE_NODE_TYPE: n2-standard-8
+  RESOURCE_WATCH_ENABLED: "true"
+  RT_ENABLED: "true"
+
+# nightly-5.1.yaml (correctly updated)
+env:
+  COMPUTE_NODE_TYPE: n2-standard-8
+  RESOURCE_EVENT_COLLECTION_ENABLED: "true"
+  <span style="background:#d4f7d4">RESOURCE_MONITOR_ENABLED: "true"</span>
+  RESOURCE_WATCH_ENABLED: "true"
+  RT_ENABLED: "true"</pre>
+</div>
+
+<h2>Things I checked and was fine with</h2>
+<ul>
+  <li><code class="inline">observers-resource-watch-commands.sh</code> diff logic: <code class="inline">EVENTS_FLAG</code>/<code class="inline">RESOURCE_MONITOR_ENABLED</code> gating is correctly implemented with <code class="inline">${VAR:-false}</code> defaults and shell conditionals; <code class="inline">wait</code> still waits on both backgrounded processes (whichever started).</li>
+  <li><code class="inline">observers-resource-watch-observer.yaml</code> new parameter docs read clearly and match the script behavior.</li>
+  <li>No other repo-wide consumers of <code class="inline">RESOURCE_WATCH_ENABLED: "true"</code> besides the three <code class="inline">e2e-gcp-ovn-rt</code> jobs in nightly-4.22/5.0/5.1.</li>
+</ul>
+
+<h2>Open questions for the author</h2>
+<ul>
+  <li>Is losing <code class="inline">run-monitor</code> coverage on nightly-4.22 and nightly-5.0's <code class="inline">e2e-gcp-ovn-rt</code> jobs intentional (e.g. these releases are being deprecated/frozen), or should <code class="inline">RESOURCE_MONITOR_ENABLED: "true"</code> be added there too to preserve current behavior?</li>
+</ul>
+
+</body>
+</html>
