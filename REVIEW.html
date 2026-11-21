@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>openshift/release#89055</title><style>
+:root { --bg:#fff; --fg:#1f2328; --muted:#59636e; --border:#d1d9e0; --code-bg:#f6f8fa;
+  --link:#0969da; --red:#cf222e; --amber:#9a6700; --green:#1a7f37; --blue:#0969da; --gray:#59636e; }
+@media (prefers-color-scheme: dark) { :root { --bg:#0d1117; --fg:#e6edf3; --muted:#9198a1;
+  --border:#3d444d; --code-bg:#151b23; --link:#4493f8; --red:#f85149; --amber:#d29922;
+  --green:#3fb950; --blue:#4493f8; --gray:#9198a1; } }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg);
+  font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif; }
+main { max-width:52rem; margin:0 auto; padding:2rem 1rem 4rem; }
+h1 { font-size:1.6rem; margin:0 0 .25rem; line-height:1.3; }
+h2 { font-size:1.25rem; margin:2.25rem 0 .75rem; padding-bottom:.3rem; border-bottom:1px solid var(--border); }
+h3 { font-size:1.05rem; margin:1.5rem 0 .5rem; }
+h4 { font-size:1rem; margin:1.25rem 0 .5rem; }
+a { color:var(--link); }
+code, pre { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:.875em; }
+code { background:var(--code-bg); padding:.1em .35em; border-radius:4px; }
+pre { background:var(--code-bg); padding:.75rem 1rem; border-radius:6px; overflow-x:auto; line-height:1.45; }
+pre code { background:none; padding:0; }
+blockquote { margin:0; padding:0 1rem; color:var(--muted); border-left:3px solid var(--border); }
+ul, ol { padding-left:1.5rem; }
+.meta { color:var(--muted); font-size:.9rem; margin:.25rem 0 1rem; }
+.meta code { font-size:.85em; }
+.badges { display:flex; flex-wrap:wrap; gap:.5rem; margin:.75rem 0; }
+.badge, .tag { display:inline-block; border:1px solid currentColor; border-radius:999px;
+  padding:.05rem .6rem; font-size:.8rem; font-weight:600; white-space:nowrap; }
+.tag { margin-right:.4rem; vertical-align:.1em; }
+.c-red { color:var(--red); } .c-amber { color:var(--amber); } .c-green { color:var(--green); }
+.c-blue { color:var(--blue); } .c-gray { color:var(--gray); }
+details { margin:1rem 0; } summary { cursor:pointer; color:var(--muted); font-size:.9rem; }
+</style></head><body><main>
+<h1>OCPBUGS-142026: Fix local step-registry validation target</h1>
+<div class="meta"><a href="https://github.com/openshift/release/pull/89055">openshift/release#89055</a> · base <code>main</code> · head_sha <code>a015acc8f275</code> · reviewed_at <code>2026-11-20T09:48:54Z</code></div>
+<div class="badges"><span class="badge c-green">verdict: approve</span></div>
+<h2>Verdict</h2>
+<p>Approve - the target now runs the same checker as the <code>ci-operator-config</code> presubmit, fixing both the removed <code>--prow-config</code> flag and the cluster-config requirement.</p>
+<p>The Makefile change is the minimal functional fix: <code>validate-step-registry</code> delegates to the existing <code>ci-operator-checkconfig</code> recipe, which passes the same config, registry, cluster-profile, and cluster-claim-owner inputs as the presubmit. The remaining changes are documentation updates that match how <code>make update</code>, <code>make jobs</code>, <code>make checkconfig</code>, and the presubmits actually behave. Only wording nits remain.</p>
+<h2>What this PR does</h2>
+<ul>
+<li>Replaces the broken configresolver invocation in <code>validate-step-registry</code> with a dependency on <code>ci-operator-checkconfig</code>.
+</li>
+<li>Documents that local step-registry validation is repo-wide, includes cluster profiles and claim owners, and does not replace the in-cluster configresolver presubmit.
+</li>
+<li>Splits contributor guidance into registry-only (<code>make registry-metadata</code> + <code>make validate-step-registry</code>) and config-wired (<code>make update</code> + <code>make checkconfig</code>) paths.
+</li>
+<li>Clarifies that <code>make update</code>/<code>make jobs</code> run <code>ci-operator-checkconfig</code>, while Prow's <code>make checkconfig</code> is a separate check.
+</li>
+<li>Removes the optional configresolver <code>--validate-only</code> instructions from the add-step skill.
+</li></ul>
+<h2>Findings</h2>
+<h3><span class="tag c-gray">nit</span>"requires in-cluster config" is slightly imprecise</h3>
+<ul>
+<li>where: <code>Makefile:179-182</code>
+</li>
+<li>concern: <code>configresolver --validate-only</code> calls <code>util.LoadClusterConfig()</code>, which honors <code>KUBECONFIG</code> and only falls back to in-cluster config, so it needs a loadable kubeconfig rather than strictly in-cluster credentials. The chosen fix is still the right one; consider "...requires a loadable kubeconfig (in-cluster or via KUBECONFIG)".
+</li>
+<li>excerpt:<pre><code># configresolver rejects the old --prow-config flag. Its --validate-only path
+# also requires in-cluster config, so use ci-operator-checkconfig locally.
+validate-step-registry: ci-operator-checkconfig</code></pre>
+</li></ul>
+<h3><span class="tag c-gray">nit</span>"checks in-cluster access" overstates what configresolver does</h3>
+<ul>
+<li>where: <code><a href="https://github.com/openshift/release/blob/a015acc8f275440d1177a9ec00de76108b1e5ad6/ci-operator/config/openshift/sandboxed-containers-operator/AGENTS.md#L211-L215">ci-operator/config/openshift/sandboxed-containers-operator/AGENTS.md:211-215</a></code>
+</li>
+<li>concern: The <code>--validate-only</code> path loads the in-cluster config and constructs a client but makes no API call, so it does not verify access. "Loads in-cluster config" or "requires a service account" would be accurate.
+</li>
+<li>excerpt:<pre><code>The in-cluster
+`ci/prow/ci-operator-registry` job runs configresolver with a service account; it
+loads the config and registry and checks in-cluster access, then exits before
+integrated image-stream lookup.</code></pre>
+</li></ul>
+<h3><span class="tag c-gray">nit</span>Optional commands still appear in the main validation block</h3>
+<ul>
+<li>where: <code><a href="https://github.com/openshift/release/blob/a015acc8f275440d1177a9ec00de76108b1e5ad6/hack/claude-agent-eval/README.md#L355-L358">hack/claude-agent-eval/README.md:355-358</a></code>
+</li>
+<li>concern: The comment says the repo-wide checks are optional and not needed for eval-only Python edits, but the commands remain in the same code block as required steps, and <code>make registry-metadata</code> writes files rather than checking them. Consider separating them under an explicit "only if touching registry/config" note.
+</li>
+<li>excerpt:<pre><code># Optional repo-wide metadata and ci-operator config/registry checks
+# (not needed for eval-only Python edits).
+make registry-metadata
+make validate-step-registry</code></pre>
+</li></ul>
+<h2>Checked</h2>
+<ul>
+<li><code>make -n validate-step-registry</code> resolves to the full <code>ci-operator-checkconfig</code> command with config, registry, cluster-profile, and cluster-claim-owner paths.
+</li>
+<li><code>ci-operator-checkconfig</code> source validates registry refs, cluster profiles, cluster claim owners, and the static <code>defaults.FromConfigStatic</code> graph; it does not execute test steps.
+</li>
+<li>The <code>ci-operator-config</code> presubmit runs the same binary and arguments; the <code>ci-operator-registry</code> presubmit still runs configresolver <code>--validate-only</code> with a service account.
+</li>
+<li><code>configresolver</code> no longer defines <code>--prow-config</code>, and its <code>--validate-only</code> path calls <code>util.LoadClusterConfig()</code> before exiting, confirming the old target was broken as described.
+</li>
+<li>The <code>ci/prow/step-registry-metadata</code> presubmit exists and checks generated metadata freshness via <code>hack/validate-registry-metadata.sh</code>.
+</li>
+<li><code>CLAUDE.md</code> is a symlink to <code>AGENTS.md</code>, so the root guidance update propagates automatically; <code>.claude/skills/*</code> entries are symlinks to the updated <code>.agents/skills/*</code> content.
+</li>
+<li>All PR checks passed, including <code>ci-operator-config</code>, <code>ci-operator-registry</code>, <code>step-registry-metadata</code>, and <code>generated-config</code>.
+</li></ul>
+<h2>Open questions</h2>
+<ul>
+<li>None blocking. Would you prefer the Makefile comment to say "loadable kubeconfig" instead of "in-cluster config"?
+</li></ul>
+</main></body></html>
