@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>openshift/release#90922</title><style>
+:root { --bg:#fff; --fg:#1f2328; --muted:#59636e; --border:#d1d9e0; --code-bg:#f6f8fa;
+  --link:#0969da; --red:#cf222e; --amber:#9a6700; --green:#1a7f37; --blue:#0969da; --gray:#59636e; }
+@media (prefers-color-scheme: dark) { :root { --bg:#0d1117; --fg:#e6edf3; --muted:#9198a1;
+  --border:#3d444d; --code-bg:#151b23; --link:#4493f8; --red:#f85149; --amber:#d29922;
+  --green:#3fb950; --blue:#4493f8; --gray:#9198a1; } }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg);
+  font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif; }
+main { max-width:52rem; margin:0 auto; padding:2rem 1rem 4rem; }
+h1 { font-size:1.6rem; margin:0 0 .25rem; line-height:1.3; }
+h2 { font-size:1.25rem; margin:2.25rem 0 .75rem; padding-bottom:.3rem; border-bottom:1px solid var(--border); }
+h3 { font-size:1.05rem; margin:1.5rem 0 .5rem; }
+h4 { font-size:1rem; margin:1.25rem 0 .5rem; }
+a { color:var(--link); }
+code, pre { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:.875em; }
+code { background:var(--code-bg); padding:.1em .35em; border-radius:4px; }
+pre { background:var(--code-bg); padding:.75rem 1rem; border-radius:6px; overflow-x:auto; line-height:1.45; }
+pre code { background:none; padding:0; }
+blockquote { margin:0; padding:0 1rem; color:var(--muted); border-left:3px solid var(--border); }
+ul, ol { padding-left:1.5rem; }
+.meta { color:var(--muted); font-size:.9rem; margin:.25rem 0 1rem; }
+.meta code { font-size:.85em; }
+.badges { display:flex; flex-wrap:wrap; gap:.5rem; margin:.75rem 0; }
+.badge, .tag { display:inline-block; border:1px solid currentColor; border-radius:999px;
+  padding:.05rem .6rem; font-size:.8rem; font-weight:600; white-space:nowrap; }
+.tag { margin-right:.4rem; vertical-align:.1em; }
+.c-red { color:var(--red); } .c-amber { color:var(--amber); } .c-green { color:var(--green); }
+.c-blue { color:var(--blue); } .c-gray { color:var(--gray); }
+details { margin:1rem 0; } summary { cursor:pointer; color:var(--muted); font-size:.9rem; }
+</style></head><body><main>
+<h1>tide: use complement query preset</h1>
+<div class="meta"><a href="https://github.com/openshift/release/pull/90922">openshift/release#90922</a> · base <code>main</code> · head_sha <code>ce48f34fefae</code> · reviewed_at <code>2026-12-23T14:28:57Z</code></div>
+<div class="badges"><span class="badge c-green">verdict: approve</span></div>
+<h2>Verdict</h2>
+<p>Approve with one cleanup nit.</p>
+<p>The preset preserves the dedicated merge criteria for current branches except where the PR explicitly changes policy. The two parallel approval paths still qualify on the remaining complement branches. The stricter approval requirements for Bond CNI and CoreDNS and the removal of legacy branch coverage match the stated intent.</p>
+<h2>What this PR does</h2>
+<ul>
+<li>Moves the fallback Tide query to <code>ocp-branch-complement</code> for 163 more payload repositories, bringing usage to 164 of 165.
+</li>
+<li>Requires <code>approved</code> and <code>lgtm</code> with the shared blockers on complement branches and consolidates the previous Jira and QE approval paths.
+</li>
+<li>Excludes <code>release-5.2</code> and <code>release-5.3</code> from the complement and retires the specified legacy coverage.
+</li>
+<li>Retains the live branch exclusions for Installer, Machine Config Operator, Thanos, and etcd, and keeps HyperShift's area label requirement.
+</li>
+<li>Adds complement coverage for future OpenStack Resource Controller branches.
+</li></ul>
+<h2>Findings</h2>
+<h3><span class="tag c-gray">nit</span>Remove overlapping selectors for obsolete branch names</h3>
+<ul>
+<li>where: <code><a href="https://github.com/openshift/release/blob/ce48f34fefae4a540c5d78a9a3ed4561fba38bae/core-services/prow/02_config/openshift/api/_prowconfig.yaml#L15-L27">core-services/prow/02_config/openshift/api/_prowconfig.yaml:15-27</a></code>
+</li>
+<li>concern: The complement now matches <code>feature-es6x</code>, so a PR to that branch could satisfy Tide through the preset even though the adjacent dedicated query still requires backport validation. Across eight fragments, the overlapping names are <code>feature-es6x</code> or <code>fcos</code>, and none exists in the repository where the overlap occurs. Remove those names from the dedicated queries to make the policy clear if a branch with one of those names is created later.
+</li>
+<li>excerpt:<pre><code>- presets:
+  - ocp-branch-complement
+  repos:
+  - openshift/api
+- includedBranches:
+  - fcos
+  - feature-es6x
+  - release-3.11
+  labels:
+  - approved
+  - lgtm
+  missingLabels:
+  - backports/unvalidated-commits</code></pre>
+</li></ul>
+<h2>Checked</h2>
+<h3>Standards</h3>
+<ul>
+<li>The shared preset and the inline repository exceptions follow the Prow fragment layout and the previous <a href="https://github.com/openshift/release/pull/90608">development</a>, <a href="https://github.com/openshift/release/pull/90773">incoming GA</a>, and <a href="https://github.com/openshift/release/pull/90849">backport</a> migrations. No documented standards violations found.
+</li>
+<li>Product branch names are maintained independently in the complement exclusions and the product presets. Adding a branch to a product preset also requires checking that the complement excludes it. The new <code>release-5.3</code> exclusion follows this convention.
+</li></ul>
+<h3>Spec</h3>
+<ul>
+<li>Compared the PR to merge base <code>f402c798a1055f8746bcb790adfd8751ddefcf4c</code> using the list union semantics from the <a href="https://github.com/kubernetes-sigs/prow/blob/2682b4527/pkg/config/tide_query.go#L116-L154">deployed Prow version</a>. The count is 164 complement users among the 165 repositories on the development preset. Kubernetes retains its own queries and backport validation blocker.
+</li>
+<li>The branch check covered 162 repositories whose old complements were replaced. Outside <code>release-5.2</code> and <code>release-5.3</code>, the live refs whose branch coverage changes are the 20 legacy release refs, CoreDNS <code>release-3.11</code>, and etcd <code>openshift-4.0</code>, <code>openshift-5.0</code>, and <code>openshift-5.1</code>. None had an open PR when checked.
+</li>
+<li>The existing rules for the Installer and Machine Config Operator <code>fcos</code> branches and Thanos <code>release-coo-1.5</code> remain isolated from the preset. HyperShift keeps <code>do-not-merge/needs-area</code>. etcd keeps dedicated coverage where configured, and its suffixed branches such as <code>openshift-4.21-etcd-3.6</code> still match the complement.
+</li>
+<li>The migration commit explicitly adds complement coverage for etcd's <code>openshift-5.0</code> and <code>openshift-5.1</code> aliases. The product moved to the <code>release-*</code> names, and <code>openshift-5.0</code> still received a maintenance backport in September. <a href="https://github.com/openshift/release/pull/78495">Branch naming migration</a> · <a href="https://github.com/openshift/etcd/pull/416">September backport</a>
+</li>
+<li>Checked the current OpenStack Resource Controller branch list against the resolved queries. All current branches retain their prior coverage, including the dedicated <code>release-5.2</code> query. The new complement covers future branches outside the preset exclusions.
+</li>
+<li>GitHub reports success for <a href="https://prow.ci.openshift.org/view/gs/test-platform-results-public/pr-logs/pull/openshift_release/90922/pull-ci-openshift-release-main-prow-config/2135740247521103872">Prow config</a> and <a href="https://prow.ci.openshift.org/view/gs/test-platform-results-public/pr-logs/pull/openshift_release/90922/pull-ci-openshift-release-check-gh-automation-tide/2135740247164588032">Tide automation</a> on the reviewed head. Local review used static comparison and GitHub branch metadata.
+</li></ul>
+<h2>Open questions</h2>
+<p>None.</p>
+</main></body></html>
